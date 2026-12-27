@@ -1,5 +1,3 @@
-"""Matplotlib charts for the dashboard."""
-
 import pandas as pd
 from matplotlib.figure import Figure
 from matplotlib.ticker import FuncFormatter

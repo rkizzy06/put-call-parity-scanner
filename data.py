@@ -1,5 +1,3 @@
-"""Load option chains from Yahoo Finance or a CSV file."""
-
 from dataclasses import dataclass
 
 import numpy as np
@@ -8,7 +6,7 @@ import yfinance as yf
 
 NEW_YORK = "America/New_York"
 
-# European-style index options, with the ETF used to estimate each dividend yield
+# ETF used to estimate each index's dividend yield
 EUROPEAN_INDEXES = {
     "^SPX": "SPY",
     "^XSP": "SPY",
@@ -16,10 +14,9 @@ EUROPEAN_INDEXES = {
     "^RUT": "IWM",
 }
 
-# These settle at the opening price; everything else settles at the close
 AM_SETTLED_ROOTS = {"SPX", "NDX", "RUT"}
 
-ASSUMED_HALF_SPREAD = 0.0001  # used when the underlying has no live bid/ask
+ASSUMED_HALF_SPREAD = 0.0001
 
 QUOTE_COLUMNS = ["strike", "call_bid", "call_ask", "put_bid", "put_ask"]
 CSV_COLUMNS = QUOTE_COLUMNS + ["spot", "quote_time", "expiration"]
@@ -51,7 +48,7 @@ def get_expirations(symbol: str) -> list[str]:
 
 
 def get_treasury_rate() -> float:
-    """13-week T-bill rate, converted from a bank discount to a continuous rate."""
+    # Convert the 13-week T-bill bank discount to a continuous rate
     quote = yf.Ticker("^IRX").history(period="5d")["Close"].dropna()
     if quote.empty:
         raise ValueError("The Treasury bill rate is unavailable.")
@@ -60,13 +57,6 @@ def get_treasury_rate() -> float:
 
 
 def get_dividend_yield(symbol: str, quote_time: pd.Timestamp, years: float) -> float:
-    """
-    Continuous dividend yield between now and expiration.
-
-    Indexes pay almost daily, so the trailing 12-month yield works. A stock only
-    pays a few times a year, so take the dividends D paid in the same window last
-    year and choose q so that S e^(-qT) = S - D.
-    """
     ticker = yf.Ticker(EUROPEAN_INDEXES.get(symbol, symbol))
     history = ticker.history(period="2y", auto_adjust=False)
     if history.empty:
@@ -78,19 +68,14 @@ def get_dividend_yield(symbol: str, quote_time: pd.Timestamp, years: float) -> f
     if symbol in EUROPEAN_INDEXES or years >= 1:
         return float(dividends[dividends.index > one_year_ago].sum() / price)
 
+    # Stocks pay on a few dates, so use last year's dividends D from the same
+    # window and solve S e^(-qT) = S - D for q
     window_end = one_year_ago + pd.Timedelta(days=365 * years)
     due = dividends[(dividends.index > one_year_ago) & (dividends.index <= window_end)]
     return max(0.0, float(-np.log(1 - due.sum() / price) / years))
 
 
 def pair_calls_and_puts(calls, puts, quote_time) -> pd.DataFrame:
-    """
-    Put the call and put for each strike on one row.
-
-    One date can list both SPX (settles at the open) and SPXW (at the close).
-    Parity does not hold across the two, so match on contract root as well.
-    """
-
     def tidy(options, side):
         columns = ["bid", "ask", "volume", "openInterest"]
         out = options[["strike"] + columns].fillna(0)
@@ -102,6 +87,7 @@ def pair_calls_and_puts(calls, puts, quote_time) -> pd.DataFrame:
         out[f"{side}_trade_age"] = (quote_time.normalize() - traded).dt.days
         return out
 
+    # SPX settles at the open and SPXW at the close, so never pair across roots
     paired = tidy(calls, "call").merge(tidy(puts, "put"), on=["root", "strike"])
     if paired.empty:
         raise ValueError("No strikes list both a call and a put.")
@@ -114,7 +100,7 @@ def pair_calls_and_puts(calls, puts, quote_time) -> pd.DataFrame:
 
 
 def keep_recent_trades(chain: pd.DataFrame, max_days: int) -> pd.DataFrame:
-    """Yahoo has no quote timestamps, so use the last trade date to spot stale quotes."""
+    # Yahoo has no quote timestamps, so the last trade date stands in for quote age
     if "days_since_trade" not in chain.columns:
         return chain
     return chain[chain["days_since_trade"] <= max_days]
@@ -127,7 +113,6 @@ def load_yahoo(symbol: str, expiration: str) -> Snapshot:
     quote_time = pd.Timestamp(quote["regularMarketTime"], unit="s", tz="UTC").tz_convert(NEW_YORK)
     chain = pair_calls_and_puts(raw.calls, raw.puts, quote_time)
 
-    # The stock's bid/ask is unreliable outside market hours
     last = float(quote["regularMarketPrice"])
     bid, ask = quote.get("bid") or 0, quote.get("ask") or 0
     if quote.get("marketState") == "REGULAR" and 0 < bid <= ask:
@@ -160,7 +145,6 @@ def load_yahoo(symbol: str, expiration: str) -> Snapshot:
 
 
 def snapshot_to_csv(snapshot: Snapshot) -> str:
-    """Flat table with the market inputs repeated on every row."""
     table = snapshot.chain.copy()
     table["symbol"] = snapshot.symbol
     table["spot"] = snapshot.spot
@@ -175,7 +159,6 @@ def snapshot_to_csv(snapshot: Snapshot) -> str:
 
 
 def load_csv(file) -> Snapshot:
-    """Read a chain from CSV. Dates default to New York time and a 4 p.m. close."""
     table = pd.read_csv(file)
     missing = [column for column in CSV_COLUMNS if column not in table.columns]
     if missing:

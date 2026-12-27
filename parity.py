@@ -1,8 +1,4 @@
-"""
-Put-call parity and box spread calculations.
-
-Prices are per share. Names ending in "_usd" are dollars for one contract.
-"""
+"""Prices are per share. Names ending in "_usd" are dollars for one contract."""
 
 from dataclasses import dataclass
 
@@ -14,7 +10,6 @@ CONTRACT_SIZE = 100
 CONVERSION = "Conversion"  # sell call, buy put, buy stock, borrow PV(K)
 REVERSAL = "Reversal"  # buy call, sell put, short stock, lend PV(K)
 
-# Scan results
 INSIDE_SPREAD = "Inside bid-ask"
 LOST_TO_FEES = "Lost to fees"
 EARLY_EXERCISE = "Early-exercise risk"
@@ -44,12 +39,11 @@ def present_value(amount, rate, years):
 
 
 def parity_value(spot, strike, rate, dividend_yield, years):
-    """Theoretical C - P = S e^(-qT) - K e^(-rT)."""
+    """S e^(-qT) - K e^(-rT)"""
     return present_value(spot, dividend_yield, years) - present_value(strike, rate, years)
 
 
 def conversion_profit(quote, market):
-    """Sell the call and buy the put, then hedge by buying the stock."""
     options = quote["call_bid"] - quote["put_ask"]
     hedge = parity_value(
         market.spot_ask, quote["strike"], market.rate, market.dividend_yield, market.years
@@ -58,7 +52,6 @@ def conversion_profit(quote, market):
 
 
 def reversal_profit(quote, market):
-    """Buy the call and sell the put, then hedge by shorting the stock."""
     options = quote["call_ask"] - quote["put_bid"]
     hedge = parity_value(
         market.spot_bid, quote["strike"], market.rate, market.dividend_yield, market.years
@@ -67,27 +60,20 @@ def reversal_profit(quote, market):
 
 
 def conversion_fees(costs):
-    """Two option legs and one stock leg."""
     return 2 * costs.option_fee / CONTRACT_SIZE + costs.stock_fee
 
 
 def reversal_fees(market, costs):
-    """Same legs, plus the cost of borrowing the stock to short it."""
     return conversion_fees(costs) + market.spot * costs.borrow_rate * market.years
 
 
-# American options only satisfy S e^(-qT) - K <= C - P <= S - K e^(-rT).
-# These are the profits if the option we sold is exercised at the worst time.
-
-
+# American options only satisfy S e^(-qT) - K <= C - P <= S - K e^(-rT)
 def conversion_worst_case(quote, market):
-    """The short call is exercised and we miss the dividends we counted on."""
     strike_pv = present_value(quote["strike"], market.rate, market.years)
     return (quote["call_bid"] - quote["put_ask"]) - (market.spot_ask - strike_pv)
 
 
 def reversal_worst_case(quote, market):
-    """The short put is exercised today, so we pay K before earning interest on it."""
     stock_pv = present_value(market.spot_bid, market.dividend_yield, market.years)
     return (stock_pv - quote["strike"]) - (quote["call_ask"] - quote["put_bid"])
 
@@ -103,8 +89,6 @@ def get_status(gross, net, worst_case):
 
 
 def check_strike(quote, market, costs):
-    """Compare one strike with parity and price the trade that would exploit it."""
-    # Mid prices show the theoretical gap
     call_mid = (quote["call_bid"] + quote["call_ask"]) / 2
     put_mid = (quote["put_bid"] + quote["put_ask"]) / 2
     observed = call_mid - put_mid
@@ -113,7 +97,6 @@ def check_strike(quote, market, costs):
     )
     deviation = observed - theoretical
 
-    # Bid and ask prices show what each trade would really make
     conversion_net = conversion_profit(quote, market) - conversion_fees(costs)
     reversal_net = reversal_profit(quote, market) - reversal_fees(market, costs)
 
@@ -128,14 +111,13 @@ def check_strike(quote, market, costs):
 
     net = gross - fees
     if market.european:
-        worst_case = net  # nobody can exercise early
+        worst_case = net
 
     return {
         **quote,
         "observed": observed,
         "theoretical": theoretical,
         "deviation": deviation,
-        # No-arbitrage band: a trade only makes money outside these limits
         "upper_limit": deviation - conversion_net,
         "lower_limit": deviation + reversal_net,
         "overpriced": overpriced,
@@ -155,14 +137,12 @@ def check_years(years):
 
 
 def keep_two_sided_quotes(chain):
-    """A parity trade needs a real bid and ask on both options."""
     call_ok = (chain["call_bid"] > 0) & (chain["call_ask"] >= chain["call_bid"])
     put_ok = (chain["put_bid"] > 0) & (chain["put_ask"] >= chain["put_bid"])
     return chain[call_ok & put_ok]
 
 
 def scan_parity(chain, market, costs):
-    """Check every strike and return one row of results for each."""
     check_years(market.years)
     if chain.empty:
         raise ValueError("The option chain is empty.")
@@ -175,19 +155,14 @@ def scan_parity(chain, market, costs):
 
 
 def implied_box_rate(price, width, years):
-    """Solve price = width * e^(-rT) for r."""
     if price <= 0 or width <= 0:
         return np.nan
     return -np.log(price / width) / years
 
 
 def analyze_box(low, high, market, costs):
-    """
-    Long box: buy call K1, sell call K2, buy put K2, sell put K1.
-
-    With European options it always pays K2 - K1 at expiration, like a
-    zero-coupon bond. Buying the box lends money and selling it borrows money.
-    """
+    # Long box: buy call K1, sell call K2, buy put K2, sell put K1.
+    # With European options it pays K2 - K1 at expiration.
     check_years(market.years)
     width = high["strike"] - low["strike"]
     if width <= 0:

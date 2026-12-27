@@ -1,5 +1,3 @@
-"""Streamlit dashboard. Run with: streamlit run app.py"""
-
 from pathlib import Path
 
 import pandas as pd
@@ -25,7 +23,7 @@ load_yahoo = st.cache_data(ttl=300, show_spinner="Downloading option chain...")(
 
 
 def default_expiration(expirations):
-    """First monthly expiration (third Friday) at least 30 days out."""
+    # Third Friday at least 30 days out
     for i, day in enumerate(pd.to_datetime(expirations)):
         monthly = day.weekday() == 4 and 15 <= day.day <= 21
         if monthly and day >= pd.Timestamp.now() + pd.Timedelta(days=30):
@@ -52,7 +50,7 @@ def choose_snapshot():
             "Expiration", expirations, index=default_expiration(expirations)
         )
         return load_yahoo(symbol, expiration)
-    except Exception as error:  # network problems, unknown symbols, malformed files
+    except Exception as error:
         st.error(f"Could not load the option chain. {error}")
         st.stop()
 

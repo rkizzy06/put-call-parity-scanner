@@ -1,5 +1,3 @@
-"""Checks of the maths against values worked out independently."""
-
 import sys
 from math import erf, exp, log, sqrt
 from pathlib import Path
@@ -27,7 +25,6 @@ def make_market(**changes):
 
 
 def black_scholes(spot, strike, rate, dividend_yield, years, volatility):
-    """European call and put prices, computed separately from parity.py."""
     def cdf(x):
         return (1 + erf(x / sqrt(2))) / 2
 
@@ -42,7 +39,6 @@ def black_scholes(spot, strike, rate, dividend_yield, years, volatility):
 
 
 def make_chain(market, strikes, half_spread=0.0, call_shift=0.0):
-    """Option chain at Black-Scholes prices, optionally with calls mispriced."""
     rows = []
     for strike in strikes:
         call, put = black_scholes(
@@ -101,7 +97,6 @@ def test_deviation_outside_band_exactly_when_profitable():
 
 
 def test_american_put_premium_is_flagged_as_exercise_risk():
-    # Deep in-the-money American put at its exercise value, call nearly worthless.
     market = make_market(dividend_yield=0, european=False)
     chain = pd.DataFrame(
         [dict(strike=150, call_bid=0.01, call_ask=0.02, put_bid=50.0, put_ask=50.1)]
@@ -117,7 +112,6 @@ def test_box_spread():
     box = parity.analyze_box(scan.iloc[0], scan.iloc[1], market, Costs())
     assert box["mid_price"] == pytest.approx(20 * exp(-0.025))
     assert box["mid_rate"] == pytest.approx(0.05)
-    # Four half-spreads each way, so you lend below r and borrow above it.
     assert box["buy_price"] - box["sell_price"] == pytest.approx(0.40)
     assert box["lending_rate"] < 0.05 < box["borrowing_rate"]
     assert box["buy_profit_usd"] < 0 and box["sell_profit_usd"] < 0
@@ -162,7 +156,7 @@ def test_calls_and_puts_pair_only_within_a_contract_type():
     calls = options(["SPX270115C00100000", "SPXW270115C00105000", "SPXW270115C00110000"], [100, 105, 110])
     puts = options(["SPXW270115P00100000", "SPXW270115P00105000", "SPXW270115P00110000"], [100, 105, 110])
     chain = data.pair_calls_and_puts(calls, puts, pd.Timestamp("2026-12-24 13:00", tz="America/New_York"))
-    assert list(chain["strike"]) == [105, 110]  # SPX call never meets the SPXW put
+    assert list(chain["strike"]) == [105, 110]
     assert list(chain["days_since_trade"]) == [2, 2]
 
 
